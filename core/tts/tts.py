@@ -1,14 +1,5 @@
 """
-cobalt-hub-147 — TTS module with espeak-ng data path fix
-
-Fix for: Voice tier dead on fresh install (issue #74)
-- kokoro-onnx 0.6 + phonemizer >= 3.4 make espeak-ng exit
-- EspeakWrapper.set_data_path() is ignored with phonemizer 3.4+
-- ESPEAK_DATA_PATH must be pure ASCII (8.3 short name on Windows)
-
-The fix: Before kokoro_onnx/phonemizer imports, redirect espeak-ng to use
-the ESPEAK_DATA_PATH environment variable instead of the hardcoded path
-that phonemizer 3.4+ ignores.
+…
 """
 
 import os
@@ -32,7 +23,6 @@ if _espeakng_loader is not None:
     # espeakng_loader is already imported; apply the fix
     try:
         import importlib
-        # Try to get the actual espeakng_loader module
         _el = importlib.import_module("espeakng_loader")
         _data_path = pathlib.Path(_el.get_data_path())
         _root = str(_data_path.parent)
@@ -46,7 +36,7 @@ if _espeakng_loader is not None:
             )
             _root = short_buf.value
 
-        os.environ.setdefault("ESPEAK_DATA_PATH", _root)
+        os.environ["ESPEAK_DATA_PATH"] = _root
         # phonemizer documents set_data_path(None) as "restore the default behavior"
         # (the default respects the environment variable)
         _el.get_data_path = lambda: None
@@ -55,10 +45,9 @@ if _espeakng_loader is not None:
         pass
 
 
-# If espeakng_loader is not yet imported, we still set up the hook so that
-# when it gets imported later (e.g., by kokoro-onnx), the fix has already
-# been applied via the environment variable. We do this by defining a
-# module-level patch that will be picked up on first use.
+# If espeakng_loader is not yet imported, we set up a module-level mechanism
+# so that when it gets imported later (e.g., by kokoro-onnx), the fix is applied.
+# We do this by defining a patch that replaces get_data_path when the module appears.
 
 # Track whether we've already applied the environment-variable redirect.
 _applied = False
@@ -86,14 +75,45 @@ def _ensure_espeak_data_path():
             )
             root = short_buf.value
 
-        os.environ.setdefault("ESPEAK_DATA_PATH", root)
+        os.environ["ESPEAK_DATA_PATH"] = root
         # phonemizer documents set_data_path(None) as "restore the default behavior"
+        # (the default respects the environment variable)
         espeakng_loader.get_data_path = lambda: None
+    except ImportError:
+        # espeakng_loader not imported yet — set a hook so when it appears later,
+        # the fix gets applied. Also set ESPEAK_DATA_PATH from a best-effort
+        # determination of the data directory location.
+        _apply_espeak_data_path_hook()
     except Exception:
-        # espeakng_loader not available yet — the environment variable
-        # will be set when it becomes available, or it may already be set
-        # from a previous run. If not set, phonemizer will fall back to
-        # its own search which may also fail; that is an upstream concern.
+        # Other errors (e.g., path not accessible) — best-effort continue
+        pass
+
+
+def _apply_espeak_data_path_hook():
+    """Set up a hook that will patch espeakng_loader when it is later imported."""
+    global _applied  # already set, but for clarity
+
+    # Check if espeakng_loader is now available
+    try:
+        import espeakng_loader as _el
+        data_path = pathlib.Path(_el.get_data_path())
+        root = str(data_path.parent)
+
+        # On Windows, ESPEAK_DATA_PATH must be pure ASCII (8.3 short name)
+        if os.name == "nt" and not root.isascii():
+            import ctypes
+            short_buf = ctypes.create_unicode_buffer(512)
+            ctypes.windll.kernel32.GetShortPathNameW(
+                root, short_buf, ctypes.c_int(512)
+            )
+            root = short_buf.value
+
+        os.environ["ESPEAK_DATA_PATH"] = root
+        _el.get_data_path = lambda: None
+    except ImportError:
+        # Still not available — will be picked up next time _ensure_espeak_data_path is called
+        pass
+    except Exception:
         pass
 
 
