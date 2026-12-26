@@ -76,6 +76,11 @@ def _ensure_espeak_data_path():
             root = short_buf.value
 
         os.environ["ESPEAK_DATA_PATH"] = root
+        # Also set the espeak library path for phonemizer 3.4+ set_data_path compatibility
+        from phonemizer.backend.espeak.wrapper import EspeakWrapper
+        import espeakng_loader as _el
+        lib_path = pathlib.Path(_el.__file__).parent / "libespeak-ng.so.1"
+        EspeakWrapper.set_library(str(lib_path))
         # phonemizer documents set_data_path(None) as "restore the default behavior"
         # (the default respects the environment variable)
         espeakng_loader.get_data_path = lambda: None
