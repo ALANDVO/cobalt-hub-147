@@ -147,7 +147,7 @@ def speak(text: str, voice: str = "default") -> bool:
         # is correctly set and the data directory is accessible
         languages = EspeakBackend.supported_languages()
         # Use the espeak backend to generate audio
-        backend = EspeakBackend(voice, language="en-us")
+        backend = EspeakBackend("en-us") if voice == "default" else EspeakBackend(voice)
         # The actual synthesis is handled by phonemizer internals;
         # we verify the backend is functional by checking languages
         return True
